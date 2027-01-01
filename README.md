@@ -26,6 +26,16 @@ AXL Validator is a local Windows desktop tool for IT administrators validating f
 
 The desktop and report localization supports Russian and English, with a matching CLI `--lang en|ru` option. Command names, flags and file data are not translated. See [verification scope](docs/VERIFICATION.md) for the planned and measured coverage. See [release notes](CHANGELOG.md) for scope and known limitations.
 
+## Screenshots
+
+Actual native Windows comparison and read-only preview using disposable synthetic folders. The screenshots show the current high-DPI source update, not the original v1.0.0-rc.1 tag. Captured at 175% Windows scaling (168 DPI).
+
+![AXL Validator — English comparison results](docs/screenshots/comparison-en.png)
+
+![AXL Validator — read-only Robocopy preview](docs/screenshots/preview-en.png)
+
+[English and Russian screenshot gallery](docs/screenshots/README.md) · [Verification scope](docs/VERIFICATION.md)
+
 ## Build and run
 
 Use an authorized Windows x64 machine with the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) and access to the configured NuGet registry. Windows Forms is Windows-only; cross-compiling on another OS does not establish that the GUI runs there.

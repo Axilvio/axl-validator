@@ -110,3 +110,112 @@ public static class UiTheme
             ApplyToControl(child);
     }
 }
+
+/// <summary>Logical-unit sizing helpers. These preserve WinForms DPI scaling and make auto-sized rows width-aware.</summary>
+internal static class UiLayout
+{
+    internal static int Px(Control control, int logical) =>
+        (int)Math.Ceiling(logical * Math.Max(96, control.DeviceDpi) / 96.0);
+
+    internal static TableLayoutPanel Stack(int rows)
+    {
+        var table = new TableLayoutPanel
+        {
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Top, ColumnCount = 1, RowCount = rows,
+            Padding = Padding.Empty, Margin = new Padding(0, 0, 0, 3)
+        };
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        for (var i = 0; i < rows; i++) table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        return table;
+    }
+
+    internal static FlowLayoutPanel WrapRow() => new MeasuredFlowPanel
+    {
+        Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+        FlowDirection = FlowDirection.LeftToRight, WrapContents = true,
+        Padding = new Padding(2), Margin = new Padding(0, 0, 0, 3)
+    };
+
+    internal static Control LabelledPair(string text, Control value)
+    {
+        var panel = new TableLayoutPanel
+        {
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 2, RowCount = 1, Margin = new Padding(3)
+        };
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        panel.Controls.Add(new Label { Text = text, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 5, 6, 3) }, 0, 0);
+        value.Anchor = AnchorStyles.Left;
+        panel.Controls.Add(value, 1, 0);
+        return panel;
+    }
+
+    internal static void ClampDialog(Form form)
+    {
+        var area = Screen.FromControl(form).WorkingArea;
+        form.MinimumSize = new Size(Math.Min(form.MinimumSize.Width, area.Width), Math.Min(form.MinimumSize.Height, area.Height));
+        var width = Math.Min(form.Width, area.Width);
+        var height = Math.Min(form.Height, area.Height);
+        form.Bounds = new Rectangle(
+            Math.Clamp(form.Left, area.Left, Math.Max(area.Left, area.Right - width)),
+            Math.Clamp(form.Top, area.Top, Math.Max(area.Top, area.Bottom - height)),
+            width, height);
+    }
+
+    // Stock flow layouts can calculate preferred size using an unconstrained
+    // horizontal measure; a table may allocate just one row while the final
+    // layout wraps. Measure the same proposed width using preferred child sizes.
+    private sealed class MeasuredFlowPanel : FlowLayoutPanel
+    {
+        private int _previousWidth;
+        private bool _remeasuring;
+
+        public override Size GetPreferredSize(Size proposedSize)
+        {
+            var width = proposedSize.Width > 0 && proposedSize.Width < 100_000
+                ? proposedSize.Width
+                : ClientSize.Width > Px(this, 80) ? ClientSize.Width : Px(this, 600);
+            var usable = Math.Max(1, width - Padding.Horizontal);
+            var tallest = 0;
+            var used = 0;
+            var totalHeight = Padding.Vertical;
+            var widest = 0;
+            foreach (Control child in Controls)
+            {
+                var preferred = child.AutoSize ? child.GetPreferredSize(Size.Empty) : child.Size;
+                var w = Math.Max(preferred.Width, child.MinimumSize.Width) + child.Margin.Horizontal;
+                var h = Math.Max(preferred.Height, child.MinimumSize.Height) + child.Margin.Vertical;
+                if (used > 0 && used + w > usable)
+                {
+                    widest = Math.Max(widest, used);
+                    totalHeight += tallest;
+                    used = tallest = 0;
+                }
+                used += w;
+                tallest = Math.Max(tallest, h);
+                if (GetFlowBreak(child))
+                {
+                    widest = Math.Max(widest, used);
+                    totalHeight += tallest;
+                    used = tallest = 0;
+                }
+            }
+            widest = Math.Max(widest, used);
+            totalHeight += tallest;
+            return new Size(Math.Min(width, widest + Padding.Horizontal), Math.Max(totalHeight, Px(this, 16)));
+        }
+
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            if (_remeasuring || Width <= 0 || _previousWidth == Width) return;
+            _previousWidth = Width;
+            _remeasuring = true;
+            try { Parent?.PerformLayout(this, nameof(PreferredSize)); }
+            finally { _remeasuring = false; }
+        }
+    }
+}
