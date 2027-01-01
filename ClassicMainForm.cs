@@ -38,6 +38,10 @@ public sealed class ClassicMainForm : Form
     private readonly ComboBox _severityFilter = new();
     private readonly TextBox _tableSearch = new();
     private readonly RichTextBox _recommendationsBox = new();
+    private readonly RichTextBox _rowDetailsBox = new();
+    private Panel? _masterScroll;
+    private Control? _settingsPanel;
+    private Button? _settingsToggle;
 
     private readonly CheckedListBox _reportFieldsList = new();
     private readonly TextBox _exclusionsBox = new();
@@ -81,11 +85,14 @@ public sealed class ClassicMainForm : Form
         _db = db ?? new AppDb();
         Localization.SetLanguage(_db.GetSetting("language", ""));
         Text = "AXL Validator";
-        Width = 1366;
-        Height = 860;
-        MinimumSize = new Size(1080, 720);
-        StartPosition = FormStartPosition.CenterScreen;
+        SuspendLayout();
+        // All design sizes below are 96-DPI logical units. Windows scales the
+        // controls normally; preferred-size rows measure their actual fonts.
+        AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
+        ClientSize = new Size(1280, 780);
+        MinimumSize = new Size(540, 300);
+        StartPosition = FormStartPosition.CenterScreen;
         Font = _font;
         BackColor = _bg;
 
@@ -94,6 +101,9 @@ public sealed class ClassicMainForm : Form
         LoadReportFields();
         RefreshHistory();
         ResetResultView();
+        ResumeLayout(true);
+        Shown += (_, _) => ConstrainWindowToScreen();
+        DpiChanged += (_, _) => BeginInvoke(new Action(() => { ConstrainWindowToScreen(); SizeGridForDpi(); }));
         FormClosing += (_, e) =>
         {
             if (!_operationRunning) return;
@@ -109,21 +119,20 @@ public sealed class ClassicMainForm : Form
             Dock = DockStyle.Fill,
             RowCount = 3,
             ColumnCount = 1,
-            Padding = new Padding(8),
+            Padding = new Padding(6),
             BackColor = _bg
         };
-
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         Controls.Add(root);
 
         root.Controls.Add(BuildHeader(), 0, 0);
-
         _tabs.Dock = DockStyle.Fill;
         _tabs.Font = _fontSemi;
+        _tabs.Multiline = true;
         root.Controls.Add(_tabs, 0, 1);
-
         root.Controls.Add(BuildStatusBar(), 0, 2);
 
         BuildMasterTab();
@@ -135,33 +144,40 @@ public sealed class ClassicMainForm : Form
         BuildLogTab();
     }
 
+    private void ConstrainWindowToScreen()
+    {
+        var working = Screen.FromControl(this).WorkingArea;
+        // Never set an unachievable scaled minimum on a small/high-DPI screen.
+        MinimumSize = new Size(Math.Min(UiLayout.Px(this, 540), working.Width),
+                               Math.Min(UiLayout.Px(this, 300), working.Height));
+        if (WindowState != FormWindowState.Normal) return;
+        var width = Math.Min(Width, working.Width);
+        var height = Math.Min(Height, working.Height);
+        Bounds = new Rectangle(
+            Math.Clamp(Left, working.Left, Math.Max(working.Left, working.Right - width)),
+            Math.Clamp(Top, working.Top, Math.Max(working.Top, working.Bottom - height)),
+            width, height);
+    }
+
     private Control BuildHeader()
     {
-        var panel = new Panel { Dock = DockStyle.Fill, BackColor = _bg };
+        var panel = UiLayout.WrapRow();
+        panel.BackColor = _bg;
         var title = new Label
         {
-            Text = Localization.Text("axl_validator — проверка SMB-копии 1 к 1"),
-            Dock = DockStyle.Left,
-            Width = 350,
+            Text = "AXL Validator",
+            AutoSize = true,
             TextAlign = ContentAlignment.MiddleLeft,
-            Font = _fontTitle
+            Font = _fontTitle,
+            Margin = new Padding(4, 5, 14, 4)
         };
-        var subtitle = new Label
-        {
-            Text = Localization.Text("Отсутствующие файлы, различия, SHA-256, ACL, Robocopy и отчеты"),
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleLeft,
-            ForeColor = Color.DimGray
-        };
-        var help = new Button { Text = Localization.Text("Справка"), Dock = DockStyle.Right, Width = 100 };
-        help.Click += (_, _) => MessageBox.Show(this,
+        panel.Controls.Add(title);
+        var help = MainButton(Localization.Text("Справка"), () => MessageBox.Show(this,
             Localization.Text("1. Укажите источник и копию.\n2. Нажмите «Преддиагностика» или «Сравнить».\n3. Проверьте дерево и таблицу проблем.\n4. Сформируйте отчеты или .cmd для исправления."),
-            "axl_validator", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        var openReports = new Button { Text = Localization.Text("Папка отчетов"), Dock = DockStyle.Right, Width = 130 };
-        openReports.Click += (_, _) => SafeUi(() => Open(GetReportFolder()));
-
-        _languageBox.Dock = DockStyle.Right;
+            "AXL Validator", MessageBoxButtons.OK, MessageBoxIcon.Information), 75);
+        var openReports = MainButton(Localization.Text("Папка отчетов"), () => Open(GetReportFolder()), 110);
         _languageBox.Width = 105;
+        _languageBox.Margin = new Padding(4, 3, 5, 3);
         _languageBox.DropDownStyle = ComboBoxStyle.DropDownList;
         _languageBox.Items.AddRange(new object[] { new DisplayOption("ru", "Русский"), new DisplayOption("en", "English") });
         _languageBox.SelectedIndex = Localization.English ? 1 : 0;
@@ -181,84 +197,153 @@ public sealed class ClassicMainForm : Form
             Application.Restart();
         };
 
-        panel.Controls.Add(subtitle);
+
         panel.Controls.Add(_languageBox);
         panel.Controls.Add(openReports);
         panel.Controls.Add(help);
-        panel.Controls.Add(title);
         return panel;
     }
 
     private Control BuildStatusBar()
     {
-        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, BackColor = Color.White, Padding = new Padding(6, 3, 6, 3) };
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 35));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 15));
-
+        var flow = UiLayout.WrapRow();
+        flow.BackColor = Color.White;
+        flow.Padding = new Padding(4, 1, 4, 1);
         _statusLabel.Text = Localization.Text("● Готово");
         _statusLabel.ForeColor = _green;
-        _statusLabel.Dock = DockStyle.Fill;
-        _statusLabel.TextAlign = ContentAlignment.MiddleLeft;
         _lastCompareLabel.Text = Localization.Text("Последняя проверка: —");
-        _lastCompareLabel.Dock = DockStyle.Fill;
-        _lastCompareLabel.TextAlign = ContentAlignment.MiddleLeft;
         _fileCountLabel.Text = Localization.Text("Файлов: 0");
-        _fileCountLabel.Dock = DockStyle.Fill;
-        _fileCountLabel.TextAlign = ContentAlignment.MiddleLeft;
-        _progress.Dock = DockStyle.Fill;
-
-        grid.Controls.Add(_statusLabel, 0, 0);
-        grid.Controls.Add(_lastCompareLabel, 1, 0);
-        grid.Controls.Add(_fileCountLabel, 2, 0);
-        grid.Controls.Add(_progress, 3, 0);
-        return grid;
+        foreach (var label in new[] { _statusLabel, _lastCompareLabel, _fileCountLabel })
+        {
+            label.AutoSize = true;
+            label.TextAlign = ContentAlignment.MiddleLeft;
+            label.Margin = new Padding(4, 4, 14, 3);
+            flow.Controls.Add(label);
+        }
+        _progress.Size = new Size(112, 16);
+        _progress.Margin = new Padding(5, 5, 5, 3);
+        flow.Controls.Add(_progress);
+        return flow;
     }
 
     private void BuildMasterTab()
     {
         var tab = new TabPage(Localization.Text("Мастер проверки"));
         _tabs.TabPages.Add(tab);
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 4, ColumnCount = 1, Padding = new Padding(8) };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 220));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 78));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 104));
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1, Padding = new Padding(4) };
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         tab.Controls.Add(root);
-        root.Controls.Add(BuildMainSettingsRow(), 0, 0);
-        root.Controls.Add(BuildActionRow(), 0, 1);
-        root.Controls.Add(BuildMetricsRow(), 0, 2);
-        root.Controls.Add(BuildResultSplit(), 0, 3);
+        // The operation controls remain visible while scrolling the wizard.
+        root.Controls.Add(BuildActionRow(), 0, 0);
+        _masterScroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, TabStop = true, AccessibleName = Localization.Text("Параметры и результаты", "Settings and results") };
+        root.Controls.Add(_masterScroll, 0, 1);
+        var stack = UiLayout.Stack(3);
+        _masterScroll.Controls.Add(stack);
+        _settingsPanel = BuildMainSettingsRow();
+        stack.Controls.Add(_settingsPanel, 0, 0);
+        stack.Controls.Add(BuildMetricsRow(), 0, 1);
+        stack.Controls.Add(BuildResultSplit(), 0, 2);
+    }
+
+    private void SetSettingsExpanded(bool expanded)
+    {
+        if (_settingsPanel == null) return;
+        _settingsPanel.Visible = expanded;
+        if (_settingsToggle != null)
+            _settingsToggle.Text = expanded ? Localization.Text("Скрыть параметры", "Hide settings") : Localization.Text("Показать параметры", "Show settings");
+        if (_masterScroll != null)
+        {
+            _masterScroll.AutoScrollPosition = Point.Empty;
+            _masterScroll.PerformLayout();
+        }
     }
 
     private Control BuildMainSettingsRow()
     {
-        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3 };
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 17));
-        grid.Controls.Add(BuildPathsGroup(), 0, 0);
-        grid.Controls.Add(BuildChecksGroup(), 1, 0);
-        grid.Controls.Add(BuildParamsGroup(), 2, 0);
+        var grid = UiLayout.Stack(3);
+        var paths = BuildPathsGroup();
+        var checks = BuildChecksGroup();
+        var parameters = BuildParamsGroup();
+        var current = 0;
+        var reflowing = false;
+        void Reflow()
+        {
+            if (reflowing || grid.Width <= 0) return;
+            // Width thresholds are logical, so 175% at 1440 physical pixels stays
+            // in the scrollable single-column layout while roomy 100% windows use
+            // a more compact side-by-side arrangement.
+            var columns = grid.Width >= UiLayout.Px(grid, 1400) ? 3 :
+                          grid.Width >= UiLayout.Px(grid, 1000) ? 2 : 1;
+            if (columns == current) return;
+            current = columns;
+            reflowing = true;
+            grid.SuspendLayout();
+            try
+            {
+                grid.Controls.Clear();
+                grid.SetColumnSpan(parameters, 1);
+                grid.ColumnStyles.Clear();
+                grid.RowStyles.Clear();
+                grid.ColumnCount = columns;
+                grid.RowCount = 4 - columns;
+                for (var i = 0; i < grid.RowCount; i++) grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                if (columns == 1)
+                {
+                    grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                    grid.Controls.Add(paths, 0, 0);
+                    grid.Controls.Add(checks, 0, 1);
+                    grid.Controls.Add(parameters, 0, 2);
+                }
+                else if (columns == 2)
+                {
+                    grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 57));
+                    grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 43));
+                    grid.Controls.Add(paths, 0, 0);
+                    grid.Controls.Add(checks, 1, 0);
+                    grid.Controls.Add(parameters, 0, 1);
+                    grid.SetColumnSpan(parameters, 2);
+                }
+                else
+                {
+                    grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 44));
+                    grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34));
+                    grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 22));
+                    grid.Controls.Add(paths, 0, 0);
+                    grid.Controls.Add(checks, 1, 0);
+                    grid.Controls.Add(parameters, 2, 0);
+                }
+            }
+            finally
+            {
+                grid.ResumeLayout(true);
+                reflowing = false;
+            }
+        }
+        grid.SizeChanged += (_, _) => Reflow();
+        grid.HandleCreated += (_, _) => Reflow();
+        Reflow();
         return grid;
     }
 
     private Control BuildPathsGroup()
     {
-        var group = Group(Localization.Text("Пути и режим"));
-        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 4, Padding = new Padding(2) };
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 90));
+        var group = AutoGroup(Localization.Text("Пути и режим"));
+        var grid = UiLayout.Stack(4);
+        grid.ColumnCount = 3;
+        grid.ColumnStyles.Clear();
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80));
-        for (var i = 0; i < 4; i++) grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 37));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         group.Controls.Add(grid);
         AddPathRow(grid, 0, Localization.Text("Источник"), _sourceBox, @"\\OLD-NAS\Share");
         AddPathRow(grid, 1, Localization.Text("Копия"), _targetBox, @"\\NEW-NAS\Share");
         AddPathRow(grid, 2, Localization.Text("Отчеты"), _reportBox, @"C:\Reports");
         grid.Controls.Add(TextLabel(Localization.Text("Режим")), 0, 3);
-        _modeBox.Dock = DockStyle.Fill;
+        _modeBox.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         _modeBox.DropDownStyle = ComboBoxStyle.DropDownList;
+        _modeBox.AccessibleName = Localization.Text("Режим");
         _modeBox.Items.AddRange(new object[] { Localization.Text("Стандарт"), Localization.Text("Только структура"), Localization.Text("Глубокий SHA-256") });
         _modeBox.SelectedIndex = 0;
         _modeBox.SelectedIndexChanged += (_, _) => ApplyModePreset();
@@ -269,63 +354,49 @@ public sealed class ClassicMainForm : Form
 
     private Control BuildChecksGroup()
     {
-        var group = Group(Localization.Text("Опции проверки"));
-        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 3, Padding = new Padding(2) };
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33));
-        for (var i = 0; i < 3; i++) grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-        group.Controls.Add(grid);
-        AddCheck(grid, _hashBox, "SHA-256", 0, 0);
-        AddCheck(grid, _dateBox, Localization.Text("Дата"), 0, 1);
-        AddCheck(grid, _aclBox, Localization.Text("ACL/права"), 0, 2);
-        AddCheck(grid, _lockedBox, Localization.Text("Занятые"), 1, 0);
-        AddCheck(grid, _duplicatesBox, Localization.Text("Дубли"), 1, 1);
-        AddCheck(grid, _movedBox, Localization.Text("Перемещ."), 1, 2);
-        AddCheck(grid, _compatBox, Localization.Text("Имена"), 2, 0);
-        AddCheck(grid, _longPathsBox, Localization.Text("Длинные пути", "Long paths"), 2, 1);
-        AddCheck(grid, _attributesBox, Localization.Text("Атрибуты"), 2, 2);
+        var group = AutoGroup(Localization.Text("Опции проверки"));
+        var flow = UiLayout.WrapRow();
+        group.Controls.Add(flow);
+        AddCheck(flow, _hashBox, "SHA-256");
+        AddCheck(flow, _dateBox, Localization.Text("Дата"));
+        AddCheck(flow, _aclBox, Localization.Text("ACL/права"));
+        AddCheck(flow, _lockedBox, Localization.Text("Занятые"));
+        AddCheck(flow, _duplicatesBox, Localization.Text("Дубли"));
+        AddCheck(flow, _movedBox, Localization.Text("Перемещ."));
+        AddCheck(flow, _compatBox, Localization.Text("Имена"));
+        AddCheck(flow, _longPathsBox, Localization.Text("Длинные пути", "Long paths"));
+        AddCheck(flow, _attributesBox, Localization.Text("Атрибуты"));
         return group;
     }
 
     private Control BuildParamsGroup()
     {
-        var group = Group(Localization.Text("Параметры"));
-        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Padding = new Padding(2) };
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
-        for (var i = 0; i < 3; i++) grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-        group.Controls.Add(grid);
-        grid.Controls.Add(TextLabel(Localization.Text("Допуск даты, с", "Date tolerance, s")), 0, 0);
+        var group = AutoGroup(Localization.Text("Параметры"));
+        var flow = UiLayout.WrapRow();
+        group.Controls.Add(flow);
+        var timeLabel = Localization.Text("Допуск даты, с", "Date tolerance, s");
+        var lengthLabel = Localization.Text("Длина пути", "Path limit");
         _dateToleranceBox.Minimum = 0;
         _dateToleranceBox.Maximum = 3600;
         _dateToleranceBox.Value = 2;
-        _dateToleranceBox.Dock = DockStyle.Fill;
-        grid.Controls.Add(_dateToleranceBox, 1, 0);
-        grid.Controls.Add(TextLabel(Localization.Text("Длина пути", "Path limit")), 0, 1);
+        _dateToleranceBox.Width = 86;
+        _dateToleranceBox.AccessibleName = timeLabel;
         _longPathLimitBox.Minimum = 120;
         _longPathLimitBox.Maximum = 32000;
         _longPathLimitBox.Value = 240;
-        _longPathLimitBox.Dock = DockStyle.Fill;
-        grid.Controls.Add(_longPathLimitBox, 1, 1);
+        _longPathLimitBox.Width = 96;
+        _longPathLimitBox.AccessibleName = lengthLabel;
+        // Keep each label and its value together when the outer row wraps.
+        flow.Controls.Add(UiLayout.LabelledPair(timeLabel, _dateToleranceBox));
+        flow.Controls.Add(UiLayout.LabelledPair(lengthLabel, _longPathLimitBox));
         return group;
     }
 
     private Control BuildActionRow()
     {
-        var group = Group(Localization.Text("Действия"));
-
-        var panel = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false,
-            Padding = new Padding(8, 6, 8, 6),
-            AutoScroll = true
-        };
-
+        var group = AutoGroup(Localization.Text("Действия"));
+        var panel = UiLayout.WrapRow();
         group.Controls.Add(panel);
-
         panel.Controls.Add(MainButton(Localization.Text("Преддиагностика"), async () => await StartCompareAsync(false), 145));
         panel.Controls.Add(PrimaryButton(Localization.Text("Сравнить"), async () => await StartCompareAsync(true), 120));
         panel.Controls.Add(MainButton(Localization.Text("Пробный Robocopy"), async () => await RunRobocopyAsync(RobocopyMode.DryRun), 175));
@@ -335,64 +406,76 @@ public sealed class ClassicMainForm : Form
         _stopButton.Enabled = false;
         panel.Controls.Add(_stopButton);
 
+        _settingsToggle = MainButton(Localization.Text("Скрыть параметры", "Hide settings"),
+            () => SetSettingsExpanded(_settingsPanel?.Visible != true), 120);
+        panel.Controls.Add(_settingsToggle);
         return group;
     }
 
     private Control BuildMetricsRow()
     {
-        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 6 };
-        for (var i = 0; i < 6; i++) grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 16.66f));
-        grid.Controls.Add(MetricBox(Localization.Text("Готовность"), _readyValue, "0%", _green), 0, 0);
-        grid.Controls.Add(MetricBox(Localization.Text("Проблем"), _problemValue, "0", _red), 1, 0);
-        grid.Controls.Add(MetricBox(Localization.Text("Отсутствует"), _missingValue, "0", _orange), 2, 0);
-        grid.Controls.Add(MetricBox("SHA-256", _hashValue, "0", _red), 3, 0);
-        grid.Controls.Add(MetricBox(Localization.Text("Размер"), _sizeValue, "0", _orange), 4, 0);
-        grid.Controls.Add(MetricBox(Localization.Text("Доступ"), _accessValue, "0", _red), 5, 0);
-        return grid;
+        var flow = UiLayout.WrapRow();
+        flow.Controls.Add(MetricBox(Localization.Text("Готовность"), _readyValue, "0%", _green));
+        flow.Controls.Add(MetricBox(Localization.Text("Проблем"), _problemValue, "0", _red));
+        flow.Controls.Add(MetricBox(Localization.Text("Отсутствует"), _missingValue, "0", _orange));
+        flow.Controls.Add(MetricBox("SHA-256", _hashValue, "0", _red));
+        flow.Controls.Add(MetricBox(Localization.Text("Размер"), _sizeValue, "0", _orange));
+        flow.Controls.Add(MetricBox(Localization.Text("Доступ"), _accessValue, "0", _red));
+        return flow;
     }
 
     private Control MetricBox(string title, Label valueLabel, string value, Color color)
     {
-        var group = Group(title);
-
+        var card = new TableLayoutPanel
+        {
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, RowCount = 2,
+            MinimumSize = new Size(105, 54), Padding = new Padding(7, 4, 7, 4), Margin = new Padding(3), BackColor = Color.White
+        };
+        card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        card.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        card.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var heading = new Label { Text = title, AutoSize = true, Anchor = AnchorStyles.Left, Font = _fontSemi };
         valueLabel.Text = value;
-        valueLabel.Dock = DockStyle.Fill;
-        valueLabel.TextAlign = ContentAlignment.MiddleCenter;
+        valueLabel.AutoSize = true;
+        valueLabel.Anchor = AnchorStyles.Left;
         valueLabel.Font = _fontMetric;
         valueLabel.ForeColor = color;
-        valueLabel.Margin = new Padding(0);
-
-        group.Controls.Add(valueLabel);
-        return group;
+        valueLabel.Margin = new Padding(3, 0, 3, 1);
+        card.Controls.Add(heading, 0, 0);
+        card.Controls.Add(valueLabel, 0, 1);
+        return card;
     }
 
     private Control BuildResultSplit()
     {
-        var layout = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            ColumnCount = 3,
-            RowCount = 1,
-            Padding = new Padding(0)
-        };
+        var stack = UiLayout.Stack(3);
+        stack.Controls.Add(BuildProblemGridGroup(), 0, 0);
+        stack.Controls.Add(BuildRowDetailsGroup(), 0, 1);
+        var secondary = UiLayout.Stack(2);
+        secondary.Controls.Add(BuildProblemTreeGroup(), 0, 0);
+        secondary.Controls.Add(BuildRecommendationsGroup(), 0, 1);
+        stack.Controls.Add(secondary, 0, 2);
+        return stack;
+    }
 
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 22));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 56));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 22));
-
-        layout.Controls.Add(BuildProblemTreeGroup(), 0, 0);
-        layout.Controls.Add(BuildProblemGridGroup(), 1, 0);
-        layout.Controls.Add(BuildRecommendationsGroup(), 2, 0);
-
-        return layout;
+    private Control BuildRowDetailsGroup()
+    {
+        var group = AutoGroup(Localization.Text("Детали выбранной строки", "Selected issue details"));
+        _rowDetailsBox.Dock = DockStyle.Top;
+        _rowDetailsBox.Height = 120;
+        _rowDetailsBox.MinimumSize = new Size(0, 90);
+        _rowDetailsBox.ReadOnly = true;
+        _rowDetailsBox.Font = _font;
+        _rowDetailsBox.AccessibleName = group.Text;
+        _rowDetailsBox.Text = Localization.Text("Выберите строку, чтобы увидеть полный путь, детали и рекомендацию.", "Select a row to see its complete path, details and recommendation.");
+        group.Controls.Add(_rowDetailsBox);
+        return group;
     }
 
     private Control BuildProblemTreeGroup()
     {
-        var group = Group(Localization.Text("Структура проблем"));
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, Padding = new Padding(8) };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var group = AutoGroup(Localization.Text("Структура проблем"));
+        var layout = UiLayout.Stack(2);
         var search = new TextBox { Dock = DockStyle.Fill, PlaceholderText = Localization.Text("Поиск...") };
         search.AccessibleName = Localization.Text("Поиск по дереву", "Search issue tree");
         search.TextChanged += (_, _) =>
@@ -403,7 +486,8 @@ public sealed class ClassicMainForm : Form
                     foreach (TreeNode node in source.Nodes)
                         node.BackColor = query.Length > 0 && node.Text.Contains(query, StringComparison.OrdinalIgnoreCase) ? Color.FromArgb(219, 234, 254) : Color.White;
         };
-        _problemTree.Dock = DockStyle.Fill;
+        _problemTree.Dock = DockStyle.Top;
+        _problemTree.Height = 130;
         _problemTree.BorderStyle = BorderStyle.FixedSingle;
         layout.Controls.Add(search, 0, 0);
         layout.Controls.Add(_problemTree, 0, 1);
@@ -413,30 +497,26 @@ public sealed class ClassicMainForm : Form
 
     private Control BuildProblemGridGroup()
     {
-        var group = Group(Localization.Text("Список проблем"));
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, Padding = new Padding(8) };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var filters = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4 };
-        filters.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 31));
-        filters.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
-        filters.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 28));
-        filters.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 16));
-        _problemFilter.Dock = DockStyle.Fill;
+        var group = AutoGroup(Localization.Text("Список проблем"));
+        var layout = UiLayout.Stack(2);
+        var filters = UiLayout.WrapRow();
+        _problemFilter.Width = 180;
         _problemFilter.DropDownStyle = ComboBoxStyle.DropDownList;
+        _problemFilter.AccessibleName = Localization.Text("Тип проблемы");
         _problemFilter.SelectedIndexChanged += (_, _) => ApplyTableFilters();
-        _severityFilter.Dock = DockStyle.Fill;
+        _severityFilter.Width = 138;
         _severityFilter.DropDownStyle = ComboBoxStyle.DropDownList;
+        _severityFilter.AccessibleName = Localization.Text("Критичность");
         _severityFilter.SelectedIndexChanged += (_, _) => ApplyTableFilters();
-        _tableSearch.Dock = DockStyle.Fill;
+        _tableSearch.Width = 160;
         _tableSearch.PlaceholderText = Localization.Text("Поиск в таблице...");
+        _tableSearch.AccessibleName = _tableSearch.PlaceholderText;
         _tableSearch.TextChanged += (_, _) => ApplyTableFilters();
-        var export = new Button { Text = Localization.Text("Экспорт"), Dock = DockStyle.Fill };
-        export.Click += (_, _) => SafeUi(() => GenerateReports());
-        filters.Controls.Add(_problemFilter, 0, 0);
-        filters.Controls.Add(_severityFilter, 1, 0);
-        filters.Controls.Add(_tableSearch, 2, 0);
-        filters.Controls.Add(export, 3, 0);
+        filters.Controls.Add(_problemFilter);
+        filters.Controls.Add(_severityFilter);
+        filters.Controls.Add(_tableSearch);
+        filters.Controls.Add(MainButton(Localization.Text("Экспорт"), () => GenerateReports(), 76));
+        filters.Controls.Add(MainButton(Localization.Text("Полные детали", "Full details"), ShowSelectedIssue, 100));
         layout.Controls.Add(filters, 0, 0);
         SetupGrid();
         layout.Controls.Add(_grid, 0, 1);
@@ -446,8 +526,9 @@ public sealed class ClassicMainForm : Form
 
     private Control BuildRecommendationsGroup()
     {
-        var group = Group(Localization.Text("Рекомендации"));
-        _recommendationsBox.Dock = DockStyle.Fill;
+        var group = AutoGroup(Localization.Text("Рекомендации"));
+        _recommendationsBox.Dock = DockStyle.Top;
+        _recommendationsBox.Height = 120;
         _recommendationsBox.ReadOnly = true;
         _recommendationsBox.BorderStyle = BorderStyle.FixedSingle;
         _recommendationsBox.Font = _fontSmall;
@@ -463,7 +544,7 @@ public sealed class ClassicMainForm : Form
         var group = Group(Localization.Text("Управление отчетами"));
         group.Dock = DockStyle.Fill;
         tab.Controls.Add(group);
-        var panel = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 70, Padding = new Padding(12), FlowDirection = FlowDirection.LeftToRight };
+        var panel = UiLayout.WrapRow();
         group.Controls.Add(panel);
         panel.Controls.Add(MainButton(Localization.Text("Сформировать отчеты"), () => GenerateReports(), 180));
         panel.Controls.Add(MainButton(Localization.Text("Открыть HTML"), () => Open(_lastReports?.HtmlPath), 130));
@@ -480,11 +561,12 @@ public sealed class ClassicMainForm : Form
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         tab.Controls.Add(root);
         var fieldsGroup = Group(Localization.Text("Выбор колонок"));
         _reportFieldsList.Dock = DockStyle.Fill;
         _reportFieldsList.CheckOnClick = true;
+        _reportFieldsList.HorizontalScrollbar = true;
         _reportFieldsList.Font = new Font("Segoe UI", 10);
         fieldsGroup.Controls.Add(_reportFieldsList);
         root.Controls.Add(fieldsGroup, 0, 0);
@@ -492,7 +574,7 @@ public sealed class ClassicMainForm : Form
         var hint = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, BorderStyle = BorderStyle.FixedSingle, Text = Localization.Text("Короткий отчет:\n• критичность\n• тип проблемы\n• источник\n• копия\n• путь\n• детали\n• рекомендация\n\nТехнический аудит:\n• SHA-256\n• ACL\n• даты\n• типы объектов\n\nДля руководства обычно не нужны SHA-256 и ACL.") };
         hintGroup.Controls.Add(hint);
         root.Controls.Add(hintGroup, 1, 0);
-        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(4) };
+        var actions = UiLayout.WrapRow();
         actions.Controls.Add(MainButton(Localization.Text("Выбрать все"), SelectAllReportFields, 130));
         actions.Controls.Add(MainButton(Localization.Text("Рекомендуемые"), SelectDefaultReportFields, 150));
         actions.Controls.Add(PrimaryButton(Localization.Text("Сохранить"), SaveReportSettings, 120));
@@ -504,30 +586,33 @@ public sealed class ClassicMainForm : Form
     {
         var tab = new TabPage(Localization.Text("Настройки"));
         _tabs.TabPages.Add(tab);
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 2, Padding = new Padding(8) };
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34));
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33));
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33));
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(6) };
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         tab.Controls.Add(root);
+        var actions = UiLayout.WrapRow();
+        actions.Controls.Add(PrimaryButton(Localization.Text("Сохранить настройки"), SaveSettingsWithMessage, 180));
+        actions.Controls.Add(MainButton(Localization.Text("Сбросить исключения"), () => _exclusionsBox.Text = string.Join(Environment.NewLine, Defaults.Exclusions()), 180));
+        root.Controls.Add(actions, 0, 0);
+        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
+        root.Controls.Add(scroll, 0, 1);
+        var stack = UiLayout.Stack(3);
+        scroll.Controls.Add(stack);
         SetupMulti(_exclusionsBox);
         SetupMulti(_includeOnlyBox);
         SetupMulti(_importantExtBox);
-        root.Controls.Add(WrapTextBox(Localization.Text("Исключения"), _exclusionsBox), 0, 0);
-        root.Controls.Add(WrapTextBox(Localization.Text("Проверять только папки"), _includeOnlyBox), 1, 0);
-        root.Controls.Add(WrapTextBox(Localization.Text("Важные расширения"), _importantExtBox), 2, 0);
-        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(4) };
-        actions.Controls.Add(PrimaryButton(Localization.Text("Сохранить настройки"), SaveSettingsWithMessage, 180));
-        actions.Controls.Add(MainButton(Localization.Text("Сбросить исключения"), () => _exclusionsBox.Text = string.Join(Environment.NewLine, Defaults.Exclusions()), 180));
-        root.Controls.Add(actions, 0, 1);
-        root.SetColumnSpan(actions, 3);
+        stack.Controls.Add(WrapTextBox(Localization.Text("Исключения"), _exclusionsBox), 0, 0);
+        stack.Controls.Add(WrapTextBox(Localization.Text("Проверять только папки"), _includeOnlyBox), 0, 1);
+        stack.Controls.Add(WrapTextBox(Localization.Text("Важные расширения"), _importantExtBox), 0, 2);
     }
 
     private Control WrapTextBox(string title, TextBox box)
     {
-        var group = Group(title);
-        box.Dock = DockStyle.Fill;
+        var group = AutoGroup(title);
+        box.Dock = DockStyle.Top;
+        box.Height = 115;
+        box.AccessibleName = title;
         group.Controls.Add(box);
         return group;
     }
@@ -539,7 +624,7 @@ public sealed class ClassicMainForm : Form
         var group = Group(Localization.Text("Инструменты администратора"));
         group.Dock = DockStyle.Fill;
         tab.Controls.Add(group);
-        var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), WrapContents = true };
+        var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(8), WrapContents = true, AutoScroll = true };
         group.Controls.Add(panel);
         panel.Controls.Add(MainButton(Localization.Text("Проверить Long Paths"), CheckLongPaths, 190));
         panel.Controls.Add(MainButton(Localization.Text("Включить Long Paths"), EnableLongPaths, 190));
@@ -558,6 +643,7 @@ public sealed class ClassicMainForm : Form
         group.Dock = DockStyle.Fill;
         tab.Controls.Add(group);
         _historyBox.Dock = DockStyle.Fill;
+        _historyBox.HorizontalScrollbar = true;
         _historyBox.Font = new Font("Consolas", 10);
         group.Controls.Add(_historyBox);
     }
@@ -679,6 +765,7 @@ public sealed class ClassicMainForm : Form
         RefreshFilters();
         ApplyTableFilters();
         FillTreeFromResult();
+        SetSettingsExpanded(false);
     }
 
     private void ResetResultView()
@@ -724,8 +811,11 @@ public sealed class ClassicMainForm : Form
         _grid.Rows.Clear();
         foreach (var r in rows)
         {
-            _grid.Rows.Add(Localization.Text(r.Severity switch { Severity.Critical => "Критично", Severity.Important => "Важно", Severity.Warning => "Предупреждение", _ => "Информация" }), Localization.Display(r.Problem), Localization.Display(r.SourceName), Localization.Display(r.TargetName), Localization.Display(r.Side), r.RelativePath, Localization.Display(r.Details));
+            var rowIndex = _grid.Rows.Add(Localization.Text(r.Severity switch { Severity.Critical => "Критично", Severity.Important => "Важно", Severity.Warning => "Предупреждение", _ => "Информация" }), Localization.Display(r.Problem), Localization.Display(r.SourceName), Localization.Display(r.TargetName), Localization.Display(r.Side), r.RelativePath, Localization.Display(r.Details));
+            _grid.Rows[rowIndex].Tag = r;
         }
+        if (_grid.Rows.Count > 0) _grid.CurrentCell = _grid.Rows[0].Cells[0];
+        UpdateSelectedIssue();
     }
 
     private void FillTreeFromResult()
@@ -745,13 +835,21 @@ public sealed class ClassicMainForm : Form
 
     private void SetupGrid()
     {
-        _grid.Dock = DockStyle.Fill;
+        _grid.Dock = DockStyle.Top;
+        _grid.Height = 220;
+        _grid.MinimumSize = new Size(0, 150);
         _grid.AllowUserToAddRows = false;
         _grid.AllowUserToDeleteRows = false;
         _grid.ReadOnly = true;
         _grid.RowHeadersVisible = false;
         _grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-        _grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+        _grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
+        _grid.ScrollBars = ScrollBars.Both;
+        _grid.ShowCellToolTips = true;
+        _grid.MultiSelect = false;
+        _grid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.None;
+        _grid.ClipboardCopyMode = DataGridViewClipboardCopyMode.EnableAlwaysIncludeHeaderText;
+        _grid.AccessibleName = Localization.Text("Список проблем");
         _grid.BackgroundColor = Color.White;
         _grid.BorderStyle = BorderStyle.FixedSingle;
         _grid.EnableHeadersVisualStyles = false;
@@ -769,8 +867,79 @@ public sealed class ClassicMainForm : Form
         _grid.Columns.Add("Side", Localization.Text("Сторона"));
         _grid.Columns.Add("Path", Localization.Text("Путь"));
         _grid.Columns.Add("Details", Localization.Text("Детали"));
-        _grid.Columns["Path"].FillWeight = 180;
-        _grid.Columns["Details"].FillWeight = 140;
+        // Preserve canonical column indices, but show path ahead of secondary metadata.
+        _grid.Columns["Path"].DisplayIndex = 2;
+        _grid.Columns["Details"].DisplayIndex = 3;
+        _grid.SelectionChanged += (_, _) => UpdateSelectedIssue();
+        _grid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) ShowSelectedIssue(); };
+        _grid.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter && _grid.CurrentRow != null)
+            {
+                e.SuppressKeyPress = true;
+                ShowSelectedIssue();
+            }
+        };
+        _grid.HandleCreated += (_, _) => SizeGridForDpi();
+        SizeGridForDpi();
+    }
+
+    private void SizeGridForDpi()
+    {
+        if (_grid.Columns.Count != 7) return;
+        var logicalWidths = new[] { 95, 220, 105, 105, 90, 260, 340 };
+        for (var i = 0; i < _grid.Columns.Count; i++)
+        {
+            var col = _grid.Columns[i];
+            var minimum = TextRenderer.MeasureText(col.HeaderText, _fontSemi).Width + UiLayout.Px(_grid, 14);
+            col.MinimumWidth = Math.Max(32, minimum);
+            col.Width = Math.Max(minimum, UiLayout.Px(_grid, logicalWidths[i]));
+        }
+        _grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
+        _grid.ColumnHeadersHeight = Math.Max(_fontSemi.Height + UiLayout.Px(_grid, 12), UiLayout.Px(_grid, 28));
+        _grid.RowTemplate.Height = Math.Max(_font.Height + UiLayout.Px(_grid, 10), UiLayout.Px(_grid, 25));
+        foreach (DataGridViewRow row in _grid.Rows) row.Height = _grid.RowTemplate.Height;
+    }
+
+    private string SelectedIssueText()
+    {
+        if (_grid.CurrentRow?.Tag is not CompareRow issue)
+            return Localization.Text("Выберите строку, чтобы увидеть полный путь, детали и рекомендацию.", "Select a row to see its complete path, details and recommendation.");
+        var nl = Environment.NewLine;
+        return Localization.Text("Тип проблемы") + ": " + Localization.Display(issue.Problem) + nl +
+               Localization.Text("Путь") + ": " + issue.RelativePath + nl +
+               Localization.Text("Похожий путь", "Matching path") + ": " + issue.MatchingPath + nl +
+               Localization.Text("Источник") + ": " + Localization.Display(issue.SourceName) + nl +
+               Localization.Text("Копия") + ": " + Localization.Display(issue.TargetName) + nl +
+               Localization.Text("Сторона") + ": " + Localization.Display(issue.Side) + nl + nl +
+               Localization.Text("Детали") + ": " + Localization.Display(issue.Details) + nl + nl +
+               Localization.Text("Рекомендация", "Recommendation") + ": " + Localization.Display(issue.Recommendation);
+    }
+
+    private void UpdateSelectedIssue() => _rowDetailsBox.Text = SelectedIssueText();
+
+    private void ShowSelectedIssue()
+    {
+        using var form = new Form
+        {
+            Text = Localization.Text("Детали выбранной строки", "Selected issue details"),
+            Font = _font, StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false,
+            AutoScaleMode = AutoScaleMode.Dpi, AutoScaleDimensions = new SizeF(96F, 96F),
+            Size = new Size(760, 500)
+        };
+        var body = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1, Padding = new Padding(8) };
+        body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        body.Controls.Add(new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, Font = _font, Text = SelectedIssueText() }, 0, 0);
+        var buttons = UiLayout.WrapRow();
+        var close = MainButton(Localization.Text("Закрыть", "Close"), () => form.Close(), 86);
+        close.DialogResult = DialogResult.Cancel;
+        form.CancelButton = close;
+        body.Controls.Add(buttons, 0, 1);
+        buttons.Controls.Add(close);
+        form.Controls.Add(body);
+        form.Shown += (_, _) => UiLayout.ClampDialog(form);
+        form.ShowDialog(this);
     }
 
     private async Task RunRobocopyAsync(RobocopyMode mode)
@@ -838,19 +1007,27 @@ public sealed class ClassicMainForm : Form
 
     private bool ShowCopyPreview(string source, string target, string logPath, string preview, bool confirmCopy)
     {
-        using var form = new Form
+        using var form = BuildCopyPreviewDialog(source, target, logPath, preview, confirmCopy);
+        return form.ShowDialog(this) == DialogResult.Yes;
+    }
+
+    private Form BuildCopyPreviewDialog(string source, string target, string logPath, string preview, bool confirmCopy)
+    {
+        var form = new Form
         {
             Text = Localization.Text("Пробный запуск: только отсутствующие файлы", "Preview: missing files only"),
             StartPosition = FormStartPosition.CenterParent,
             Size = new Size(850, 600),
-            MinimumSize = new Size(600, 400),
+            MinimumSize = new Size(420, 300),
+            AutoScaleMode = AutoScaleMode.Dpi,
+            AutoScaleDimensions = new SizeF(96F, 96F),
             Font = _font,
             ShowInTaskbar = false
         };
         var body = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1, Padding = new Padding(12) };
-        body.RowStyles.Add(new RowStyle(SizeType.Absolute, 160));
-        body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        body.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
+        body.RowStyles.Add(new RowStyle(SizeType.Percent, 42));
+        body.RowStyles.Add(new RowStyle(SizeType.Percent, 58));
+        body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         var heading = new TextBox
         {
             Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
@@ -861,28 +1038,28 @@ public sealed class ClassicMainForm : Form
                    Localization.Text("Лог") + ": " + logPath
         };
         var details = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, WordWrap = false, Font = new Font("Consolas", 9F), Text = preview };
-        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, AutoScroll = true };
-        var cancel = new Button { Text = confirmCopy ? Localization.Text("Отмена", "Cancel") : Localization.Text("Закрыть", "Close"), DialogResult = DialogResult.Cancel, AutoSize = true, Height = 36 };
+        var actions = UiLayout.WrapRow();
+        var cancel = new Button { Text = confirmCopy ? Localization.Text("Отмена", "Cancel") : Localization.Text("Закрыть", "Close"), DialogResult = DialogResult.Cancel, AutoSize = true, MinimumSize = new Size(78, 32) };
         actions.Controls.Add(cancel);
         form.CancelButton = cancel;
         form.AcceptButton = cancel;
         if (confirmCopy)
         {
-            var accept = new Button { Text = Localization.Text("Подтверждаю копирование", "Confirm copy missing files"), DialogResult = DialogResult.Yes, AutoSize = true, Height = 36, Enabled = false };
+            var accept = new Button { Text = Localization.Text("Подтверждаю копирование", "Confirm copy missing files"), DialogResult = DialogResult.Yes, AutoSize = true, MinimumSize = new Size(110, 32), Enabled = false };
             var reviewed = new CheckBox { Text = Localization.Text("Проверил полный лог и пути", "Reviewed full log and paths"), AutoSize = true, Margin = new Padding(4, 12, 4, 4) };
             reviewed.CheckedChanged += (_, _) => accept.Enabled = reviewed.Checked;
             actions.Controls.Add(accept);
             actions.Controls.Add(reviewed);
         }
-        var openLog = new Button { Text = Localization.Text("Открыть полный лог", "Open full log"), AutoSize = true, Height = 36 };
+        var openLog = new Button { Text = Localization.Text("Открыть полный лог", "Open full log"), AutoSize = true, MinimumSize = new Size(100, 32) };
         openLog.Click += (_, _) => SafeUi(() => Open(logPath));
         actions.Controls.Add(openLog);
         body.Controls.Add(heading, 0, 0);
         body.Controls.Add(details, 0, 1);
         body.Controls.Add(actions, 0, 2);
         form.Controls.Add(body);
-        form.Shown += (_, _) => cancel.Focus();
-        return form.ShowDialog(this) == DialogResult.Yes;
+        form.Shown += (_, _) => { UiLayout.ClampDialog(form); cancel.Focus(); };
+        return form;
     }
 
     private void ExportRepairScript()
@@ -1160,35 +1337,46 @@ public sealed class ClassicMainForm : Form
         Text = text,
         Dock = DockStyle.Fill,
         Font = _fontSemi,
-        Padding = new Padding(10, 24, 10, 10),
-        Margin = new Padding(4)
+        Padding = new Padding(7, 7, 7, 7),
+        Margin = new Padding(3)
     };
 
-    private Label TextLabel(string text) => new() { Text = text, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Font = _fontSemi };
+    private GroupBox AutoGroup(string text)
+    {
+        var group = Group(text);
+        group.AutoSize = true;
+        group.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        group.Dock = DockStyle.Top;
+        return group;
+    }
+
+    private Label TextLabel(string text) => new() { Text = text, AutoSize = true, Anchor = AnchorStyles.Left, TextAlign = ContentAlignment.MiddleLeft, Font = _fontSemi, Margin = new Padding(3, 6, 6, 4) };
 
     private void AddPathRow(TableLayoutPanel grid, int row, string label, TextBox box, string placeholder)
     {
         grid.Controls.Add(TextLabel(label), 0, row);
         SetupBox(box, placeholder);
+        box.AccessibleName = label;
         grid.Controls.Add(box, 1, row);
-        var browse = new Button { Text = Localization.Text("Обзор"), Dock = DockStyle.Fill, Margin = new Padding(2, 4, 2, 4) };
-        browse.Click += (_, _) => Browse(box);
+        var browse = MainButton(Localization.Text("Обзор"), () => Browse(box), 72);
+        browse.AccessibleName = label + ": " + Localization.Text("Обзор");
+        browse.Anchor = AnchorStyles.Left;
         grid.Controls.Add(browse, 2, row);
     }
 
-    private void AddCheck(TableLayoutPanel grid, CheckBox box, string text, int col, int row)
+    private void AddCheck(FlowLayoutPanel flow, CheckBox box, string text)
     {
         box.Text = text;
-        box.Dock = DockStyle.Fill;
+        box.AutoSize = true;
         box.Font = _font;
-        box.AutoEllipsis = true;
-        box.Margin = new Padding(2, 4, 2, 4);
-        grid.Controls.Add(box, col, row);
+        box.AutoEllipsis = false;
+        box.Margin = new Padding(3, 4, 10, 4);
+        flow.Controls.Add(box);
     }
 
     private void SetupBox(TextBox box, string placeholder)
     {
-        box.Dock = DockStyle.Fill;
+        box.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         box.PlaceholderText = placeholder;
         box.Font = _font;
         box.Margin = new Padding(2, 4, 4, 4);
@@ -1204,14 +1392,14 @@ public sealed class ClassicMainForm : Form
 
     private Button MainButton(string text, Action action, int width)
     {
-        var button = new Button { Text = text, Width = width, Height = 36, Margin = new Padding(0, 0, 8, 0) };
+        var button = new Button { Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, MinimumSize = new Size(Math.Min(width, 92), 30), Padding = new Padding(7, 3, 7, 3), Margin = new Padding(3), Font = _font };
         button.Click += (_, _) => SafeUi(action);
         return button;
     }
 
     private Button MainButton(string text, Func<Task> action, int width)
     {
-        var button = new Button { Text = text, Width = width, Height = 36, Margin = new Padding(0, 0, 8, 0) };
+        var button = new Button { Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, MinimumSize = new Size(Math.Min(width, 92), 30), Padding = new Padding(7, 3, 7, 3), Margin = new Padding(3), Font = _font };
         button.Click += async (_, _) =>
         {
             try { await action(); }
@@ -1256,6 +1444,8 @@ public sealed class ClassicMainForm : Form
         foreach (var value in values.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().OrderBy(x => display(x)))
             combo.Items.Add(new DisplayOption(value, display(value)));
         combo.SelectedIndex = 0;
+        var longest = combo.Items.Cast<object>().Select(item => TextRenderer.MeasureText(item.ToString() ?? "", combo.Font).Width).DefaultIfEmpty(combo.Width).Max();
+        combo.DropDownWidth = Math.Max(combo.Width, Math.Min(Screen.FromControl(this).WorkingArea.Width - 20, longest + UiLayout.Px(combo, 28)));
     }
 
     private string GetReportFolder()

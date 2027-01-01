@@ -1,5 +1,14 @@
 # Changelog / История изменений
 
+## Unreleased — High-DPI desktop layout / Адаптивный интерфейс
+
+- Measured, wrapping controls, pinned action toolbar and status, responsive settings columns, scrollable content, wide issue grid with complete selected-row details. No scanner, Robocopy execution, overwrite, deletion, or scheduler policy changes.
+- Native Windows UI verification at 175% (168 DPI): 108/108 checks passed in both languages, including all pinned controls, 1440 × 900 and 1280 × 720, scrolling, and the explicit confirmation gate. Actual live synthetic comparison and preview capture: 14/14 checks passed.
+- Real screenshot gallery in [docs/screenshots](docs/screenshots/README.md). Original v1.0.0-rc.1 release tag remains unchanged.
+
+- Адаптивные строки и колонки, закреплённые действия и статус, прокрутка, удобная таблица и полные детали выбранной строки. Правила сканирования, безопасного копирования и планировщика не менялись.
+- Нативные проверки Windows при 175%: 108/108 проверок RU/EN; 14/14 дополнительных шагов реального сравнения и предпросмотра на синтетических данных. Исходный тег v1.0.0-rc.1 сохранён.
+
 ## 1.0.0-rc.1 — First public release candidate / Первый кандидат для публичного релиза
 
 Prepared from the supplied final-buildfix source archive, with the original
