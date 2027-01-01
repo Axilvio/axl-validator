@@ -1,0 +1,90 @@
+name: Windows build and safety fixtures
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+      DOTNET_NOLOGO: true
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '8.0.428'
+      - name: Verify source manifest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manifest = Get-Content -LiteralPath MANIFEST.sha256
+          foreach ($line in $manifest) {
+            if ($line -notmatch '^([a-f0-9]{64})  (.+)$') { throw 'Malformed manifest line.' }
+            $expected = $Matches[1]; $path = $Matches[2]
+            if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw "Hash mismatch: $path" }
+          }
+          Write-Host "Manifest verified: $($manifest.Count) source files."
+      - name: Restore and build application and fixtures
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $projects=@('axl_validator.csproj','tests/CoreSafety/CoreSafety.csproj','tests/CopySafety/CopySafety.csproj','tests/UiSmoke/UiSmoke.csproj')
+          foreach($project in $projects) {
+            dotnet restore $project --locked-mode
+            if ($LASTEXITCODE -ne 0) { throw "Restore failed: $project" }
+            dotnet build $project -c Release --no-restore
+            if ($LASTEXITCODE -ne 0) { throw "Build failed: $project" }
+          }
+      - name: Check NuGet advisories (application)
+        shell: pwsh
+        run: |
+          dotnet list axl_validator.csproj package --vulnerable --include-transitive
+          if ($LASTEXITCODE -ne 0) { throw 'Package advisory command failed.' }
+      - name: Core scanner, ACL, report and CLI fixtures
+        shell: pwsh
+        run: |
+          dotnet run --project tests/CoreSafety/CoreSafety.csproj -c Release --no-build --no-restore
+          if ($LASTEXITCODE -ne 0) { throw 'Core fixture failed.' }
+      - name: Copy-only Robocopy and scheduler export fixtures
+        shell: pwsh
+        run: |
+          dotnet run --project tests/CopySafety/CopySafety.csproj -c Release --no-build --no-restore
+          if ($LASTEXITCODE -ne 0) { throw 'Copy fixture failed.' }
+      - name: Bilingual Windows Forms smoke fixture
+        shell: pwsh
+        run: |
+          dotnet run --project tests/UiSmoke/UiSmoke.csproj -c Release --no-build --no-restore
+          if ($LASTEXITCODE -ne 0) { throw 'UI fixture failed.' }
+      - name: Self-contained Windows x64 build and actual CLI entry point
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & .\build-win-x64.ps1
+          $exe = Join-Path (Get-Location) 'bin\Release\net8.0-windows\win-x64\publish\axl_validator.exe'
+          $fixture = Join-Path $env:RUNNER_TEMP ("axl-entry-" + [guid]::NewGuid().ToString("N"))
+          try {
+            $s=Join-Path $fixture source; $t=Join-Path $fixture target; $r=Join-Path $fixture reports
+            New-Item -ItemType Directory -Path $s,$t,$r -ErrorAction Stop | Out-Null
+            Set-Content -LiteralPath (Join-Path $s 'same.txt') -Value 'same'
+            Copy-Item -LiteralPath (Join-Path $s 'same.txt') -Destination $t
+            [IO.File]::SetLastWriteTimeUtc((Join-Path $t 'same.txt'),[IO.File]::GetLastWriteTimeUtc((Join-Path $s 'same.txt')))
+            $arguments = 'compare --source "{0}" --target "{1}" --report "{2}" --mode deep --lang en --exit-code' -f $s,$t,$r
+            $process=Start-Process -FilePath $exe -ArgumentList $arguments -Wait -PassThru
+            if ($process.ExitCode -ne 0) { throw "Expected identical fixture exit 0; got $($process.ExitCode)" }
+            if (-not (Get-ChildItem -LiteralPath $r -Filter '*.json' -File | Select-Object -First 1)) { throw 'Expected report missing.' }
+            Write-Host 'PASS: Published executable equal fixture and report'
+            Set-Content -LiteralPath (Join-Path $s 'missing.txt') -Value 'missing'
+            $process=Start-Process -FilePath $exe -ArgumentList $arguments -Wait -PassThru
+            if ($process.ExitCode -ne 2) { throw "Expected difference exit 2; got $($process.ExitCode)" }
+            if (Test-Path -LiteralPath (Join-Path $t 'missing.txt')) { throw 'Comparison unexpectedly modified destination.' }
+            Write-Host 'PASS: Published executable critical-difference exit and read-only comparison'
+          }
+          finally {
+            if (Test-Path -LiteralPath $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force }
+          }
