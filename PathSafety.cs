@@ -6,6 +6,15 @@ public static class PathSafety
     public static string FullPath(string path)
     {
         if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("Path is required.");
+        if (OperatingSystem.IsWindows())
+        {
+            path = path.Replace('/', '\\');
+            if (path.StartsWith(@"\\.\", StringComparison.OrdinalIgnoreCase) ||
+                (path.StartsWith(@"\\?\", StringComparison.OrdinalIgnoreCase) &&
+                 !path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) &&
+                 !(path.Length >= 7 && char.IsAsciiLetter(path[4]) && path[5] == ':' && path[6] == '\\')))
+                throw new ArgumentException("Device namespace paths are not supported.");
+        }
         var normal = LongPathUtil.FromExtendedPath(path);
         if (normal.StartsWith(@"\\.\", StringComparison.OrdinalIgnoreCase) || normal.StartsWith(@"\\?\", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Device namespace paths are not supported.");

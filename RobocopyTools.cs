@@ -189,17 +189,32 @@ public static class RobocopyTools
             value.StartsWith(@"\\?\", StringComparison.Ordinal) || value.StartsWith(@"\\.\", StringComparison.Ordinal))
             throw new ArgumentException("Use an absolute local Windows or UNC path without device prefixes or special filename characters.");
         var normalized = value.Replace('/', '\\');
-        if (!Path.IsPathFullyQualified(normalized) || (normalized.StartsWith(@"\\", StringComparison.Ordinal) &&
-            normalized[2..].Split('\\', StringSplitOptions.RemoveEmptyEntries).Length < 2))
+        // Validate after slash normalization as well; //./ and mixed-slash device
+        // namespaces must not bypass the ordinary path policy.
+        if (normalized.StartsWith(@"\\?\", StringComparison.Ordinal) || normalized.StartsWith(@"\\.\", StringComparison.Ordinal))
+            throw new ArgumentException("Use an absolute local Windows or UNC path without device prefixes or special filename characters.");
+        var unc = normalized.StartsWith(@"\\", StringComparison.Ordinal);
+        var local = normalized.Length >= 3 && char.IsAsciiLetter(normalized[0]) && normalized[1] == ':' && normalized[2] == '\\';
+        if (!Path.IsPathFullyQualified(normalized) || (!unc && !local))
             throw new ArgumentException("Use a complete local path or UNC server/share path.");
-        var root = Path.GetPathRoot(normalized) ?? throw new ArgumentException("Invalid path root.");
-        if (normalized[root.Length..].Split('\\', StringSplitOptions.RemoveEmptyEntries)
-            .Any(s => s is "." or ".." || s.EndsWith(' ') || s.EndsWith('.') || s.Contains(':')))
+        var segments = normalized[(unc ? 2 : 3)..].TrimEnd('\\').Split('\\', StringSplitOptions.None);
+        if ((unc && segments.Length < 2) ||
+            segments.Any(segment => string.IsNullOrEmpty(segment) || segment is "." or ".." || segment.EndsWith(' ') ||
+                segment.EndsWith('.') || segment.Contains(':') || IsReservedDosName(segment)))
             throw new ArgumentException("Ambiguous path segments or alternate data streams are not allowed.");
+        var root = Path.GetPathRoot(normalized) ?? throw new ArgumentException("Invalid path root.");
         var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(normalized));
         if (root.Length <= 3 && full.Equals(Path.TrimEndingDirectorySeparator(root), StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Whole drive roots cannot be used for copy/repair.");
         return full;
+    }
+
+    private static bool IsReservedDosName(string segment)
+    {
+        var stem = segment.Split('.')[0].TrimEnd(' ').ToUpperInvariant();
+        return stem is "CON" or "PRN" or "AUX" or "NUL" or "CLOCK$" or "CONIN$" or "CONOUT$" ||
+               (stem.Length == 4 && (stem.StartsWith("COM", StringComparison.Ordinal) || stem.StartsWith("LPT", StringComparison.Ordinal)) &&
+                "123456789¹²³".Contains(stem[3]));
     }
 
     internal static bool Within(string candidate, string parent)
@@ -219,13 +234,7 @@ public static class RobocopyTools
 
     internal static void EnsureNoReparseAncestors(string path)
     {
-        var directory = new DirectoryInfo(path);
-        for (var current = directory; current != null; current = current.Parent)
-        {
-            if (!current.Exists) continue;
-            if ((current.Attributes & FileAttributes.ReparsePoint) != 0)
-                throw new IOException("Junctions and symbolic links are not supported for copy or output paths.");
-        }
+        PathSafety.RejectReparseAncestors(path);
     }
 
     private static void RejectReparseTree(string root, CancellationToken token) => _ = TreeStamp(root, token);

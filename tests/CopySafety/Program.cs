@@ -45,6 +45,9 @@ try
     Reject(() => RobocopyTools.BuildArguments(source, source, RobocopyMode.DryRun), "same root rejected");
     Reject(() => RobocopyTools.BuildArguments(source, Path.Combine(source,"new-empty"), RobocopyMode.DryRun), "nested destination rejected");
     Reject(() => RobocopyTools.BuildArguments("relative", target, RobocopyMode.DryRun), "relative source rejected");
+    Reject(() => RobocopyTools.BuildArguments("//./C:/", target, RobocopyMode.DryRun), "mixed-slash device alias rejected before IO");
+    Reject(() => RobocopyTools.BuildArguments(source, target + "\\NUL.txt", RobocopyMode.DryRun), "reserved DOS destination component rejected");
+    Reject(() => PathSafety.FullPath("//?/GLOBALROOT/Device"), "generic path safety rejects unsupported extended device namespace");
     Reject(() => RobocopyTools.BuildArguments(source + "\\..", target, RobocopyMode.DryRun), "ambiguous path rejected");
     await RejectAsync(() => Copy("unapproved"), "copy without preview rejected");
     await RejectAsync(() => RobocopyTools.RunRobocopyAsync(source, target, Path.Combine(source,"bad.log"), RobocopyMode.DryRun, false, CancellationToken.None), "log inside roots rejected");
